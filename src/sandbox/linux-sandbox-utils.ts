@@ -1338,10 +1338,29 @@ async function generateFilesystemArgs(
   // inside the sandbox. If it were, a sandboxed process could plant a
   // symlink at a fake path and a later host-side write() would follow it,
   // or replace a fake's content so the bind exposes attacker bytes. Emit
-  // last so it overlays any earlier --bind that covers the store dir
+  // after the other binds so it overlays any --bind that covers the store dir
   // (e.g. allowWrite: ['/tmp'] when the store is under os.tmpdir()).
   if (maskedFileStoreDir !== undefined) {
     args.push('--ro-bind', maskedFileStoreDir, maskedFileStoreDir)
+  }
+
+  // Make writes to the tmpfs fail explicitly with EROFS.
+  // Remount after all binds have created their mountpoints and any tmpfs
+  // mounts have been re-applied. --remount-ro is non-recursive, so writable
+  // child binds stay writable.
+  const trimTrailingSlashes = (p: string) => p.replace(/\/+$/, '') || '/'
+  for (const tmpfsDir of tmpfsDirs) {
+    // Match the write re-bind rule before comparing mount destinations.
+    const denySep = tmpfsDir === '/' ? '/' : tmpfsDir + '/'
+    const trimmedTmpfsDir = trimTrailingSlashes(tmpfsDir)
+    const hasExactWriteBind = throughAliases(tmpfsDir, allowedWritePaths).some(
+      writePath =>
+        (writePath === tmpfsDir || writePath.startsWith(denySep)) &&
+        trimTrailingSlashes(writePath) === trimmedTmpfsDir,
+    )
+    if (!hasExactWriteBind) {
+      args.push('--remount-ro', tmpfsDir)
+    }
   }
 
   return args
