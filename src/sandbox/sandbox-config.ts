@@ -573,6 +573,33 @@ export const NetworkConfigSchema = z.object({
     .describe(
       'macOS only: additional sysctl names to allow beyond the built-in list.',
     ),
+  localBindAddresses: z
+    .array(
+      z
+        .string()
+        .refine(
+          (v) => {
+            const m = /^(localhost|\*|127\.0\.0\.1|::1)(:\*|:(\d+(?:-\d+)?))?$/.exec(v)
+            if (!m) return false
+            if (!m[2]) return true
+            if (!m[3]) return true
+            const range = m[3].split('-')
+            if (range.length === 1) return true
+            return Number(range[0]) <= Number(range[1])
+          },
+          'localBindAddresses accepts only "localhost", "*", "127.0.0.1", or "::1", ' +
+            'optionally with ":port", ":port-range", or ":*"',
+        ),
+    )
+    .optional()
+    .describe(
+      'Address-specific local binding. When set, only these addresses (and, ' +
+        'with a ":port" / ":port-range" / ":*" suffix, only those ports) may be ' +
+        'bound. Seatbelt host tokens: "localhost" or "*"; loopback literals are ' +
+        'normalized to "localhost". Overrides the wildcard behavior of ' +
+        'allowLocalBinding. macOS only. Default: undefined (wildcard when ' +
+        'allowLocalBinding is true).',
+    ),
   allowMachLookup: z
     .array(
       z.string().refine(

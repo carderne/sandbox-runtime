@@ -31,6 +31,7 @@ export interface MacOSSandboxParams {
   allowAllUnixSockets?: boolean
   allowLocalBinding?: boolean
   extraSysctlNames?: string[]
+  localBindAddresses?: string[]
   allowMachLookup?: string[]
   readConfig: FsReadRestrictionConfig | undefined
   writeConfig: FsWriteRestrictionConfig | undefined
@@ -518,6 +519,7 @@ function generateSandboxProfile({
   allowAllUnixSockets,
   allowLocalBinding,
   extraSysctlNames,
+  localBindAddresses,
   allowMachLookup,
   allowPty,
   allowBrowserProcess = false,
@@ -535,6 +537,7 @@ function generateSandboxProfile({
   allowAllUnixSockets?: boolean
   allowLocalBinding?: boolean
   extraSysctlNames?: string[]
+  localBindAddresses?: string[]
   allowMachLookup?: string[]
   allowPty?: boolean
   allowBrowserProcess?: boolean
@@ -687,7 +690,15 @@ function generateSandboxProfile({
     // "localhost:*") matches connect() to 127.0.0.1 and ::1 but not
     // ::ffff:127.0.0.1; runtimes that connect to loopback via dual-stack
     // sockets need to use AF_INET (see JAVA_TOOL_OPTIONS injection below).
-    if (allowLocalBinding) {
+    const bindAddresses = normalizeBindAddresses(localBindAddresses)
+    if (bindAddresses && bindAddresses.length > 0) {
+      for (const addr of bindAddresses) {
+        const token = /:\d+(-\d+)?$/.test(addr) || addr.endsWith(':*') ? addr : `${addr}:*`
+        profile.push(`(allow network-bind (local ip "${token}"))`)
+        profile.push(`(allow network-inbound (local ip "${token}"))`)
+      }
+      profile.push('(allow network-outbound (remote ip "localhost:*"))')
+    } else if (allowLocalBinding) {
       profile.push('(allow network-bind (local ip "*:*"))')
       profile.push('(allow network-inbound (local ip "*:*"))')
       profile.push('(allow network-outbound (remote ip "localhost:*"))')
@@ -845,6 +856,30 @@ function generateSandboxProfile({
   return profile.join('\n')
 }
 
+function normalizeBindAddresses(
+  addresses: string[] | undefined,
+): string[] | undefined {
+  if (!addresses || addresses.length === 0) return undefined
+  const out: string[] = []
+  for (const a of addresses) {
+    const range = /^(.*):(\d+)-(\d+)$/.exec(a)
+    if (range) {
+      for (let port = Number(range[2]); port <= Number(range[3]); port++) {
+        out.push(`${range[1]}:${port}`)
+      }
+      continue
+    }
+    out.push(
+      a === '127.0.0.1' || a === '::1'
+        ? 'localhost'
+        : a
+            .replace(/^127\.0\.0\.1(?=:)/, 'localhost')
+            .replace(/^::1(?=:)/, 'localhost'),
+    )
+  }
+  return [...new Set(out)]
+}
+
 /**
  * Escape path for sandbox profile using JSON.stringify for proper escaping
  */
@@ -869,6 +904,7 @@ export function wrapCommandWithSandboxMacOS(
     allowAllUnixSockets,
     allowLocalBinding,
     extraSysctlNames,
+    localBindAddresses,
     allowMachLookup,
     readConfig: readConfigIn,
     writeConfig,
@@ -934,6 +970,7 @@ export function wrapCommandWithSandboxMacOS(
     allowAllUnixSockets,
     allowLocalBinding,
     extraSysctlNames,
+    localBindAddresses,
     allowMachLookup,
     allowPty,
     allowBrowserProcess,

@@ -1786,3 +1786,81 @@ describe('Config Validation', () => {
     })
   })
 })
+
+describe('Config Validation: localBindAddresses and extraSysctlNames', () => {
+  const base = {
+    network: { allowedDomains: [], deniedDomains: [] },
+    filesystem: { denyRead: [], allowWrite: [], denyWrite: [] },
+  }
+
+  test('accepts localhost and wildcard addresses', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, localBindAddresses: ['localhost', '*'] },
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('accepts port, port-range, and star-port tokens', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: {
+        ...base.network,
+        localBindAddresses: [
+          'localhost:8080',
+          'localhost:8000-8010',
+          '*:443',
+        ],
+      },
+    })
+    expect(result.success).toBe(true)
+  })
+
+  test('rejects 0.0.0.0 with the refine message', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, localBindAddresses: ['0.0.0.0'] },
+    })
+    expect(result.success).toBe(false)
+    const messages = result.error.issues.map(i => i.message).join('\n')
+    expect(messages).toContain(
+      'localBindAddresses accepts only "localhost", "*", "127.0.0.1", or "::1"',
+    )
+  })
+
+  test('rejects a malformed port token', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, localBindAddresses: ['localhost:80x'] },
+    })
+    expect(result.success).toBe(false)
+    const messages = result.error.issues.map(i => i.message).join('\n')
+    expect(messages).toContain(
+      'localBindAddresses accepts only "localhost", "*", "127.0.0.1", or "::1"',
+    )
+  })
+
+  test('rejects an inverted port range', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, localBindAddresses: ['localhost:9-5'] },
+    })
+    expect(result.success).toBe(false)
+  })
+
+  test('rejects a non-array localBindAddresses', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, localBindAddresses: 'localhost' },
+    })
+    expect(result.success).toBe(false)
+  })
+
+  test('accepts extraSysctlNames', () => {
+    const result = SandboxRuntimeConfigSchema.safeParse({
+      ...base,
+      network: { ...base.network, extraSysctlNames: ['kern.custom'] },
+    })
+    expect(result.success).toBe(true)
+  })
+})

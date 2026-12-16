@@ -315,6 +315,8 @@ Uses an **allow-only pattern** - all network access is denied by default.
 - `network.allowedDomains` - Array of allowed domains (supports wildcards like `*.example.com`). Empty array = no network access.
 - `network.deniedDomains` - Array of denied domains (checked first, takes precedence over allowedDomains)
 - `network.allowLocalBinding` - Allow binding to local ports (boolean, default: false)
+- `network.extraSysctlNames` - Array of additional sysctl names to allow beyond the built-in list (macOS only).
+- `network.localBindAddresses` - Array of bind addresses (`"localhost"`, `"*"`, or the loopback literals `"127.0.0.1"` / `"::1"`, which normalize to `"localhost"`), optionally with a `":port"`, `":port-range"`, or `":*"` suffix (e.g. `"localhost:8080"`, `"localhost:8000-8010"`, `"*:443"`; ranges are expanded into one rule per port). When set, only these addresses (and, with a suffix, only those ports) may be bound; `allowLocalBinding` becomes redundant. macOS only. Caveats: the `"localhost"` Seatbelt token does not match the IPv4-mapped `::ffff:127.0.0.1` form, so dual-stack runtimes binding loopback over AF_INET6 may still be denied — use `"*"` or bind AF_INET; and `"localhost"` matches the any-address, so binds to `0.0.0.0` are admitted.
 - `network.allowUnauthenticatedSocksProxy` - Disable authentication for the local SOCKS proxy (boolean, default: false). This enables Git-over-SSH with the built-in macOS `nc`, which cannot send SOCKS5 credentials. Domain filtering still applies, but any local process that discovers the proxy port can use it while the sandbox is running.
 
 **TLS termination** (`network.tlsTerminate`, experimental): when set, HTTPS CONNECTs are terminated in-process so SRT can see (and filter, via `network.filterRequest`) the decrypted requests. The sandboxed process is pointed at a trust bundle containing the MITM CA (`caCertPath`/`caKeyPath`, or an ephemeral CA if omitted) plus the host's regular roots, so proxy-minted certificates and real upstream certificates both verify.
@@ -348,6 +350,73 @@ Unix sockets are **blocked by default** on both platforms.
 
 - **macOS**: Use `allowUnixSockets` to allow specific paths (e.g., `["/var/run/docker.sock"]`), or `allowAllUnixSockets: true` to allow all.
 - **Linux**: Blocking uses seccomp filters (x64/arm64 only). If seccomp isn't available, sockets are unrestricted and a warning is shown. Use `allowAllUnixSockets: true` to explicitly disable blocking.
+
+##### Configuration examples
+
+**Loopback-only binding** — the new granularity; replaces the all-or-nothing `allowLocalBinding: true` when only loopback is wanted. Binds to `127.0.0.1` / `::1` succeed. Note: Seatbelt's `localhost` token also matches the any-address, so a bind to `0.0.0.0` is admitted too; what it denies are binds to specific non-loopback addresses. `allowLocalBinding` is not needed — a non-empty `localBindAddresses` implies binding and takes precedence:
+
+```json
+{
+  "network": {
+    "localBindAddresses": ["localhost"]
+  }
+}
+```
+
+**Wildcard binding** — today's behavior, unchanged:
+
+```json
+{
+  "network": {
+    "allowLocalBinding": true
+  }
+}
+```
+
+**Port-restricted binding** — address plus port, range, or `*`. Binds succeed only on those address:port combinations; e.g. with `["localhost:8080"]` a bind to `127.0.0.1:8080` succeeds and a bind to `127.0.0.1:8081` is denied (EPERM). A bare address (no `:port`) keeps its all-ports meaning:
+
+```json
+{
+  "network": {
+    "localBindAddresses": ["localhost:8080", "localhost:8000-8010", "*:443"]
+  }
+}
+```
+
+**Explicit wildcard / loopback literal** — same as above, written explicitly; `"127.0.0.1"` and `"::1"` normalize to `"localhost"`:
+
+```json
+{
+  "network": {
+    "localBindAddresses": ["*", "localhost", "127.0.0.1"]
+  }
+}
+```
+
+**Extra sysctls** — beyond the built-in list; the two Chrome names are already carried by `allowBrowserProcess` and do not need this knob:
+
+```json
+{
+  "network": {
+    "extraSysctlNames": ["kern.hv_vmm_present"]
+  },
+  "allowBrowserProcess": true
+}
+```
+
+**Invalid (rejected at config validation):**
+
+```json
+{
+  "network": {
+    "localBindAddresses": ["0.0.0.0", "localhost:80x", "localhost:9-5"]
+  }
+}
+```
+
+Error: `localBindAddresses accepts only "localhost", "*", "127.0.0.1", or "::1", optionally with ":port", ":port-range", or ":*"`.
+
+**Dual-stack caveat:** the `"localhost"` Seatbelt token does not match the IPv4-mapped `::ffff:127.0.0.1` form, so a dual-stack runtime (Java `ServerSocketChannel`, Node with `ipv6Only: false`) binding loopback over AF_INET6 may still be denied under `["localhost"]`. Such runtimes need `["*"]` or must bind AF_INET. Port ranges (`"localhost:8000-8010"`) are expanded into one rule per port; Seatbelt's ip filter does not accept ranges natively.
 
 #### Filesystem Configuration
 
@@ -472,6 +541,38 @@ On macOS, Git-over-SSH also requires unauthenticated SOCKS because the built-in
 ```
 
 This denies reading anything under `/Users` (or `/home` on Linux), then re-allows the current working directory. System paths (`/usr`, `/lib`, etc.) remain readable.
+
+### Browser support (Chrome/Chromium)
+
+Chromium-based browsers need a broader permission set than typical CLI tools. Recipe:
+
+```json
+{
+  "allowBrowserProcess": true,
+  "network": {
+    "allowedDomains": [],
+    "deniedDomains": [],
+    "allowLocalBinding": true,
+    "allowAllUnixSockets": true
+  },
+  "filesystem": {
+    "denyRead": [],
+    "allowWrite": [
+      ".",
+      "/private/var/folders",
+      "~/Library/Application Support/Google/Chrome/Crashpad"
+    ],
+    "denyWrite": []
+  }
+}
+```
+
+- `allowBrowserProcess` - grants the Mach IPC, Mach bootstrap registration, process-info, IOKit, and shared-memory permissions Chromium needs; it also admits the `kern.hv_vmm_present` and `machdep.virtual_address_size` sysctls that Chromium's VM detection and Crashpad read at startup. Without them Chrome aborts with `FATAL:base/mac/mac_util.mm`.
+- `network.allowLocalBinding` - admits `listen()`; the browser side picks the address (e.g. Chrome's `--remote-debugging-address=127.0.0.1`). To admit loopback binds only, set `network.localBindAddresses: ["localhost"]` instead.
+- `network.allowAllUnixSockets` - Chrome uses Unix sockets for local IPC (Crashpad, DevTools).
+- Filesystem writes to `/private/var/folders` (Chrome's temp directory) and the Crashpad directory (crash reporting).
+
+Pass `--no-sandbox` to Chrome: its internal sandbox cannot nest inside the Seatbelt sandbox.
 
 ### Common Issues and Tips
 
