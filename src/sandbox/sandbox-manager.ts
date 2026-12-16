@@ -148,6 +148,7 @@ export interface ISandboxManager {
   getNetworkRestrictionConfig(): NetworkRestrictionConfig
   getAllowUnixSockets(): string[] | undefined
   getAllowLocalBinding(): boolean | undefined
+  getExtraSysctlNames(): string[] | undefined
   getAllowMachLookup(): string[] | undefined
   getIgnoreViolations(): Record<string, string[]> | undefined
   getEnableWeakerNestedSandbox(): boolean | undefined
@@ -1162,6 +1163,10 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     return config?.network?.allowLocalBinding
   }
 
+  function getExtraSysctlNames(): string[] | undefined {
+    return config?.network?.extraSysctlNames
+  }
+
   function getAllowMachLookup(): string[] | undefined {
     return config?.network?.allowMachLookup
   }
@@ -1390,6 +1395,7 @@ function createManager(legacySingleton: boolean): ISandboxManager {
           allowUnixSockets: getAllowUnixSockets(),
           allowAllUnixSockets: getAllowAllUnixSockets(),
           allowLocalBinding: getAllowLocalBinding(),
+          extraSysctlNames: getExtraSysctlNames(),
           allowMachLookup: getAllowMachLookup(),
           ignoreViolations: getIgnoreViolations(),
           allowPty,
@@ -2008,6 +2014,7 @@ function createManager(legacySingleton: boolean): ISandboxManager {
     getNetworkRestrictionConfig,
     getAllowUnixSockets,
     getAllowLocalBinding,
+    getExtraSysctlNames,
     getAllowMachLookup,
     getIgnoreViolations,
     getEnableWeakerNestedSandbox,

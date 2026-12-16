@@ -1020,3 +1020,63 @@ describe.if(isMacOS)('macOS Seatbelt allowMachLookup', () => {
     expect(result.status).toBe(0)
   })
 })
+
+describe.if(isMacOS)('macOS Seatbelt sysctl names', () => {
+  it('should admit Chrome VM-detection and Crashpad sysctls with allowBrowserProcess', () => {
+    const wrappedCommand = wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: true,
+      allowBrowserProcess: true,
+      readConfig: undefined,
+      writeConfig: undefined,
+    })
+
+    expect(wrappedCommand).toContain('(sysctl-name "kern.hv_vmm_present")')
+    expect(wrappedCommand).toContain(
+      '(sysctl-name "machdep.virtual_address_size")',
+    )
+  })
+
+  it('should emit extraSysctlNames inside the sysctl-read block', () => {
+    const wrappedCommand = wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: true,
+      extraSysctlNames: ['kern.custom'],
+      readConfig: undefined,
+      writeConfig: undefined,
+    })
+
+    expect(wrappedCommand).toContain('(sysctl-name "kern.custom")')
+  })
+
+  it('should not leak Chrome sysctls or extra names when unset', () => {
+    const wrappedCommand = wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: true,
+      readConfig: undefined,
+      writeConfig: undefined,
+    })
+
+    expect(wrappedCommand).not.toContain('kern.hv_vmm_present')
+    expect(wrappedCommand).not.toContain('machdep.virtual_address_size')
+    expect(wrappedCommand).not.toContain('(sysctl-name "kern.custom")')
+  })
+
+  it('should spawn a syntactically valid profile with extraSysctlNames set', () => {
+    const wrappedCommand = wrapCommandWithSandboxMacOS({
+      command: 'true',
+      needsNetworkRestriction: true,
+      extraSysctlNames: ['kern.custom'],
+      readConfig: undefined,
+      writeConfig: undefined,
+    })
+
+    const result = spawnSync(wrappedCommand, {
+      shell: true,
+      encoding: 'utf8',
+      timeout: 5000,
+    })
+
+    expect(result.status).toBe(0)
+  })
+})
