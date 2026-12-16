@@ -6,12 +6,14 @@ import { isMacOS } from '../helpers/platform.js'
 function runInSandbox(
   pythonCode: string,
   allowLocalBinding: boolean,
+  addresses?: string[],
 ): ReturnType<typeof spawnSync> {
   const command = `python3 -c "${pythonCode}"`
   const wrappedCommand = wrapCommandWithSandboxMacOS({
     command,
     needsNetworkRestriction: true,
     allowLocalBinding,
+    localBindAddresses: addresses,
     readConfig: undefined,
     writeConfig: undefined,
   })
@@ -25,8 +27,8 @@ function runInSandbox(
 
 // Python one-liners for socket bind tests
 // AF_INET bind
-const bindIPv4 = (addr: string) =>
-  `import socket; s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('${addr}', 0)); print('BOUND'); s.close()`
+const bindIPv4 = (addr: string, port = 0) =>
+  `import socket; s = socket.socket(socket.AF_INET, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); s.bind(('${addr}', ${port})); print('BOUND'); s.close()`
 
 // AF_INET6 dual-stack bind (IPV6_V6ONLY=0, same as Java ServerSocketChannel.open())
 const bindIPv6DualStack = (addr: string) =>
@@ -114,6 +116,136 @@ describe.if(isMacOS)('macOS Seatbelt allowLocalBinding', () => {
       const result = runInSandbox(bindIPv6DualStack('::ffff:127.0.0.1'), false)
 
       expect(result.status).not.toBe(0)
+    })
+  })
+})
+
+describe.if(isMacOS)('macOS Seatbelt localBindAddresses', () => {
+  describe('when localBindAddresses is ["localhost"]', () => {
+    it('should allow AF_INET bind to 127.0.0.1', () => {
+      const result = runInSandbox(bindIPv4('127.0.0.1'), false, ['localhost'])
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+
+    it('should deny AF_INET bind to 0.0.0.0', () => {
+      const result = runInSandbox(bindIPv4('0.0.0.0'), false, ['localhost'])
+
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('Operation not permitted')
+    })
+
+    it('should deny AF_INET6 dual-stack bind to 127.0.0.1 (documented caveat)', () => {
+      const result = runInSandbox(
+        bindIPv6DualStack('::ffff:127.0.0.1'),
+        false,
+        ['localhost'],
+      )
+
+      expect(result.status).not.toBe(0)
+    })
+  })
+
+  describe('when localBindAddresses is ["*"]', () => {
+    it('should allow AF_INET bind to 127.0.0.1', () => {
+      const result = runInSandbox(bindIPv4('127.0.0.1'), false, ['*'])
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+
+    it('should allow AF_INET bind to 0.0.0.0', () => {
+      const result = runInSandbox(bindIPv4('0.0.0.0'), false, ['*'])
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+  })
+
+  describe('when localBindAddresses is ["127.0.0.1"]', () => {
+    it('should normalize the literal and allow AF_INET bind to 127.0.0.1', () => {
+      const result = runInSandbox(bindIPv4('127.0.0.1'), false, ['127.0.0.1'])
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+  })
+
+  describe('when localBindAddresses is ["localhost:8080"]', () => {
+    it('should allow AF_INET bind to 127.0.0.1:8080', () => {
+      const result = runInSandbox(
+        bindIPv4('127.0.0.1', 8080),
+        false,
+        ['localhost:8080'],
+      )
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+
+    it('should deny AF_INET bind to 127.0.0.1:8081', () => {
+      const result = runInSandbox(
+        bindIPv4('127.0.0.1', 8081),
+        false,
+        ['localhost:8080'],
+      )
+
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('Operation not permitted')
+    })
+  })
+
+  describe('when localBindAddresses is ["localhost:8000-8010"]', () => {
+    it('should allow bind to port 8005', () => {
+      const result = runInSandbox(
+        bindIPv4('127.0.0.1', 8005),
+        false,
+        ['localhost:8000-8010'],
+      )
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+
+    it('should deny bind to port 8011', () => {
+      const result = runInSandbox(
+        bindIPv4('127.0.0.1', 8011),
+        false,
+        ['localhost:8000-8010'],
+      )
+
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('Operation not permitted')
+    })
+  })
+
+  describe('when localBindAddresses is ["*:443"]', () => {
+    it('should allow bind to 0.0.0.0:443', () => {
+      const result = runInSandbox(bindIPv4('0.0.0.0', 443), false, ['*:443'])
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
+    })
+
+    it('should deny bind to 0.0.0.0:8443', () => {
+      const result = runInSandbox(bindIPv4('0.0.0.0', 8443), false, ['*:443'])
+
+      expect(result.status).not.toBe(0)
+      expect(result.stderr).toContain('Operation not permitted')
+    })
+  })
+
+  describe('when localBindAddresses is ["127.0.0.1:8080"]', () => {
+    it('should normalize literal+port and allow bind to 127.0.0.1:8080', () => {
+      const result = runInSandbox(
+        bindIPv4('127.0.0.1', 8080),
+        false,
+        ['127.0.0.1:8080'],
+      )
+
+      expect(result.status).toBe(0)
+      expect(result.stdout).toContain('BOUND')
     })
   })
 })
