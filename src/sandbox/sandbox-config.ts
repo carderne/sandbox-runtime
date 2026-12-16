@@ -567,6 +567,12 @@ export const NetworkConfigSchema = z.object({
     .boolean()
     .optional()
     .describe('Whether to allow binding to local ports (default: false)'),
+  extraSysctlNames: z
+    .array(z.string())
+    .optional()
+    .describe(
+      'macOS only: additional sysctl names to allow beyond the built-in list.',
+    ),
   allowMachLookup: z
     .array(
       z.string().refine(
@@ -889,9 +895,12 @@ export const SandboxRuntimeConfigSchema = z
       .describe(
         'Allow browser process operations (macOS only). Grants the additional Mach IPC, ' +
           'Mach bootstrap registration, and IOKit permissions that Chromium-based browsers ' +
-          'need to launch and run inside the sandbox. Required for tools like agent-browser ' +
-          'that spawn a Chrome/Chromium subprocess. Without this, Chrome will crash on startup ' +
-          'due to denied Mach service lookups and bootstrap registrations.',
+          'need to launch and run inside the sandbox, and admits the ' +
+          'kern.hv_vmm_present and machdep.virtual_address_size sysctls that ' +
+          'Chromium\'s VM detection and Crashpad require. Required for tools like ' +
+          'agent-browser that spawn a Chrome/Chromium subprocess. Without this, ' +
+          'Chrome will crash on startup due to denied Mach service lookups, ' +
+          'bootstrap registrations, or the kern.hv_vmm_present sysctl read.'
       ),
     seccomp: SeccompConfigSchema.optional().describe(
       'Custom seccomp binary paths (Linux only).',

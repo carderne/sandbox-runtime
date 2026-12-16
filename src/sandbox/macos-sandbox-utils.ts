@@ -30,6 +30,7 @@ export interface MacOSSandboxParams {
   allowUnixSockets?: string[]
   allowAllUnixSockets?: boolean
   allowLocalBinding?: boolean
+  extraSysctlNames?: string[]
   allowMachLookup?: string[]
   readConfig: FsReadRestrictionConfig | undefined
   writeConfig: FsWriteRestrictionConfig | undefined
@@ -425,6 +426,85 @@ function generateWriteRules(
   return rules
 }
 
+const SYSCTL_READ_NAMES = [
+  'hw.activecpu',
+  'hw.busfrequency_compat',
+  'hw.byteorder',
+  'hw.cacheconfig',
+  'hw.cachelinesize_compat',
+  'hw.cpufamily',
+  'hw.cpufrequency',
+  'hw.cpufrequency_compat',
+  'hw.cputype',
+  'hw.l1dcachesize_compat',
+  'hw.l1icachesize_compat',
+  'hw.l2cachesize_compat',
+  'hw.l3cachesize_compat',
+  'hw.logicalcpu',
+  'hw.logicalcpu_max',
+  'hw.machine',
+  'hw.memsize',
+  'hw.ncpu',
+  'hw.nperflevels',
+  'hw.packages',
+  'hw.pagesize_compat',
+  'hw.pagesize',
+  'hw.physicalcpu',
+  'hw.physicalcpu_max',
+  'hw.tbfrequency_compat',
+  'hw.vectorunit',
+  'kern.argmax',
+  'kern.bootargs',
+  'kern.hostname',
+  'kern.maxfiles',
+  'kern.maxfilesperproc',
+  'kern.maxproc',
+  'kern.ngroups',
+  'kern.osproductversion',
+  'kern.osrelease',
+  'kern.ostype',
+  'kern.osvariant_status',
+  'kern.osversion',
+  'kern.secure_kernel',
+  'kern.tcsm_available',
+  'kern.tcsm_enable',
+  'kern.usrstack64',
+  'kern.version',
+  'kern.willshutdown',
+  'machdep.cpu.brand_string',
+  'machdep.ptrauth_enabled',
+  'security.mac.lockdown_mode_state',
+  'sysctl.proc_cputype',
+  'vm.loadavg',
+]
+
+const SYSCTL_READ_PREFIXES = [
+  'hw.optional.arm',
+  'hw.optional.arm.',
+  'hw.optional.armv8_',
+  'hw.perflevel',
+  'kern.proc.all',
+  'kern.proc.pgrp.',
+  'kern.proc.pid.',
+  'machdep.cpu.',
+  'net.routetable.',
+]
+
+function buildSysctlReadBlock(extraNames: string[]): string[] {
+  const lines = ['(allow sysctl-read']
+  for (const name of SYSCTL_READ_NAMES) {
+    lines.push(`  (sysctl-name "${name}")`)
+  }
+  for (const prefix of SYSCTL_READ_PREFIXES) {
+    lines.push(`  (sysctl-name-prefix "${prefix}")`)
+  }
+  for (const name of extraNames) {
+    lines.push(`  (sysctl-name ${escapePath(name)})`)
+  }
+  lines.push(')')
+  return lines
+}
+
 /**
  * Generate complete sandbox profile
  */
@@ -437,6 +517,7 @@ function generateSandboxProfile({
   allowUnixSockets,
   allowAllUnixSockets,
   allowLocalBinding,
+  extraSysctlNames,
   allowMachLookup,
   allowPty,
   allowBrowserProcess = false,
@@ -453,6 +534,7 @@ function generateSandboxProfile({
   allowUnixSockets?: string[]
   allowAllUnixSockets?: boolean
   allowLocalBinding?: boolean
+  extraSysctlNames?: string[]
   allowMachLookup?: string[]
   allowPty?: boolean
   allowBrowserProcess?: boolean
@@ -550,66 +632,7 @@ function generateSandboxProfile({
     '(allow system-socket (require-all (socket-domain AF_SYSTEM) (socket-protocol 2)))',
     '',
     '; sysctl - specific sysctls only',
-    '(allow sysctl-read',
-    '  (sysctl-name "hw.activecpu")',
-    '  (sysctl-name "hw.busfrequency_compat")',
-    '  (sysctl-name "hw.byteorder")',
-    '  (sysctl-name "hw.cacheconfig")',
-    '  (sysctl-name "hw.cachelinesize_compat")',
-    '  (sysctl-name "hw.cpufamily")',
-    '  (sysctl-name "hw.cpufrequency")',
-    '  (sysctl-name "hw.cpufrequency_compat")',
-    '  (sysctl-name "hw.cputype")',
-    '  (sysctl-name "hw.l1dcachesize_compat")',
-    '  (sysctl-name "hw.l1icachesize_compat")',
-    '  (sysctl-name "hw.l2cachesize_compat")',
-    '  (sysctl-name "hw.l3cachesize_compat")',
-    '  (sysctl-name "hw.logicalcpu")',
-    '  (sysctl-name "hw.logicalcpu_max")',
-    '  (sysctl-name "hw.machine")',
-    '  (sysctl-name "hw.memsize")',
-    '  (sysctl-name "hw.ncpu")',
-    '  (sysctl-name "hw.nperflevels")',
-    '  (sysctl-name "hw.packages")',
-    '  (sysctl-name "hw.pagesize_compat")',
-    '  (sysctl-name "hw.pagesize")',
-    '  (sysctl-name "hw.physicalcpu")',
-    '  (sysctl-name "hw.physicalcpu_max")',
-    '  (sysctl-name "hw.tbfrequency_compat")',
-    '  (sysctl-name "hw.vectorunit")',
-    '  (sysctl-name "kern.argmax")',
-    '  (sysctl-name "kern.bootargs")',
-    '  (sysctl-name "kern.hostname")',
-    '  (sysctl-name "kern.maxfiles")',
-    '  (sysctl-name "kern.maxfilesperproc")',
-    '  (sysctl-name "kern.maxproc")',
-    '  (sysctl-name "kern.ngroups")',
-    '  (sysctl-name "kern.osproductversion")',
-    '  (sysctl-name "kern.osrelease")',
-    '  (sysctl-name "kern.ostype")',
-    '  (sysctl-name "kern.osvariant_status")',
-    '  (sysctl-name "kern.osversion")',
-    '  (sysctl-name "kern.secure_kernel")',
-    '  (sysctl-name "kern.tcsm_available")',
-    '  (sysctl-name "kern.tcsm_enable")',
-    '  (sysctl-name "kern.usrstack64")',
-    '  (sysctl-name "kern.version")',
-    '  (sysctl-name "kern.willshutdown")',
-    '  (sysctl-name "machdep.cpu.brand_string")',
-    '  (sysctl-name "machdep.ptrauth_enabled")',
-    '  (sysctl-name "security.mac.lockdown_mode_state")',
-    '  (sysctl-name "sysctl.proc_cputype")',
-    '  (sysctl-name "vm.loadavg")',
-    '  (sysctl-name-prefix "hw.optional.arm")',
-    '  (sysctl-name-prefix "hw.optional.arm.")',
-    '  (sysctl-name-prefix "hw.optional.armv8_")',
-    '  (sysctl-name-prefix "hw.perflevel")',
-    '  (sysctl-name-prefix "kern.proc.all")',
-    '  (sysctl-name-prefix "kern.proc.pgrp.")',
-    '  (sysctl-name-prefix "kern.proc.pid.")',
-    '  (sysctl-name-prefix "machdep.cpu.")',
-    '  (sysctl-name-prefix "net.routetable.")',
-    ')',
+    ...buildSysctlReadBlock(extraSysctlNames ?? []),
     '',
     '; V8 thread calculations',
     '(allow sysctl-write',
@@ -811,6 +834,12 @@ function generateSandboxProfile({
       '; Shared memory with non-sandboxed processes (e.g. renderer ↔ GPU)',
     )
     profile.push('(allow ipc-posix-shm*)')
+    profile.push('')
+    profile.push('; Chrome VM detection + Crashpad sysctls')
+    profile.push('(allow sysctl-read')
+    profile.push('  (sysctl-name "kern.hv_vmm_present")')
+    profile.push('  (sysctl-name "machdep.virtual_address_size")')
+    profile.push(')')
   }
 
   return profile.join('\n')
@@ -839,6 +868,7 @@ export function wrapCommandWithSandboxMacOS(
     allowUnixSockets,
     allowAllUnixSockets,
     allowLocalBinding,
+    extraSysctlNames,
     allowMachLookup,
     readConfig: readConfigIn,
     writeConfig,
@@ -903,6 +933,7 @@ export function wrapCommandWithSandboxMacOS(
     allowUnixSockets,
     allowAllUnixSockets,
     allowLocalBinding,
+    extraSysctlNames,
     allowMachLookup,
     allowPty,
     allowBrowserProcess,
