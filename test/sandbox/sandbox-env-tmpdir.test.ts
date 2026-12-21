@@ -35,8 +35,11 @@ describe('generateProxyEnvVars: TMPDIR', () => {
     expect(generateProxyEnvVars()).toContain('TMPDIR=/tmp/claude-1001')
   })
 
-  it('falls back to /tmp/agents when neither is set', () => {
-    expect(generateProxyEnvVars()).toContain('TMPDIR=/tmp/agents')
+  it('defaults to a per-user temporary directory when neither is set', () => {
+    const expected = process.getuid
+      ? `/tmp/agents-${process.getuid()}`
+      : '/tmp/agents'
+    expect(generateProxyEnvVars()).toContain(`TMPDIR=${expected}`)
   })
 
   it('omits TMPDIR when skipTmpdir is true', () => {
