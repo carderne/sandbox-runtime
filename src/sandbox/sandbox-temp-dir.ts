@@ -1,6 +1,8 @@
 import { lstatSync, mkdirSync } from 'node:fs'
 
-export const DEFAULT_SANDBOX_TMPDIR = '/tmp/agents'
+export const DEFAULT_SANDBOX_TMPDIR = process.getuid
+  ? `/tmp/agents-${process.getuid()}`
+  : '/tmp/agents'
 
 export function ensureSandboxTempDirectory(directory: string): void {
   mkdirSync(directory, { recursive: true, mode: 0o700 })
